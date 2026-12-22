@@ -1,0 +1,128 @@
+@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@300;400;500;600;700;800&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Oswald:wght@500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0B0B0F;
+  --surface: #14141A;
+  --surface-2: #1C1C24;
+  --border: #2A2A35;
+  --text: #F5F5F7;
+  --text-muted: #A0A0AB;
+  --accent-start: #FF6A1A;
+  --accent-end: #FFB347;
+  --accent-glow: rgba(255, 106, 26, 0.35);
+  --success: #3DDC97;
+  --warning: #FFC247;
+  --danger: #FF5A5F;
+
+  --font-heading: 'Oswald', 'Bebas Neue', sans-serif;
+  --font-sans: 'Inter', sans-serif;
+  --font-hindi: 'Noto Sans Devanagari', 'Hind', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Devanagari text typography fallbacks */
+[lang="hi"], .lang-hi {
+  font-family: var(--font-hindi), var(--font-sans);
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #0B0B0F;
+}
+::-webkit-scrollbar-thumb {
+  background: #2A2A35;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #FF6A1A;
+}
+
+/* Button & Card Micro-Interactions */
+.btn-primary {
+  background: linear-gradient(135deg, #FF6A1A 0%, #FFB347 100%);
+  color: #0B0B0F;
+  font-weight: 700;
+  padding: 12px 28px;
+  border-radius: 999px;
+  box-shadow: 0 0 25px rgba(255, 106, 26, 0.35);
+  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  border: none;
+}
+
+.btn-primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 35px rgba(255, 106, 26, 0.55);
+  filter: brightness(1.05);
+}
+
+.btn-secondary {
+  background: transparent;
+  color: #F5F5F7;
+  font-weight: 600;
+  padding: 12px 28px;
+  border-radius: 999px;
+  border: 1px solid #2A2A35;
+  transition: all 0.25s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.btn-secondary:hover {
+  border-color: #FF6A1A;
+  color: #FF6A1A;
+  background: rgba(255, 106, 26, 0.05);
+}
+
+/* Card glassmorphism & borders */
+.glass-card {
+  background: #14141A;
+  border: 1px solid #2A2A35;
+  border-radius: 14px;
+  backdrop-filter: blur(12px);
+  transition: border-color 0.25s ease, transform 0.25s ease;
+}
+
+.glass-card:hover {
+  border-color: rgba(255, 106, 26, 0.4);
+}
+
+/* Glowing text helpers */
+.text-glow {
+  text-shadow: 0 0 20px rgba(255, 106, 26, 0.5);
+}
+
+.heading-display {
+  font-family: var(--font-heading);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
