@@ -2,6 +2,7 @@
  * Client Offline Outbox (IndexedDB) Manager
  * Conforms strictly to docs/SYNC_AND_RULES.md
  */
+import { getDayOfWeek } from './dateUtils';
 
 export interface CheckinEvent {
   event_id: string; // UUID v4
@@ -27,9 +28,30 @@ export interface SyncBatchResult {
 const DB_NAME = 'IronArcOutboxDB';
 const DB_VERSION = 1;
 const STORE_NAME = 'outbox';
+const MAX_BATCH_SIZE = 50;
+
+const memoryFallbackOutbox = new Map<string, CheckinEvent>();
+const inFlightFlushes = new Map<string, Promise<{ pendingCount: number; syncedCount: number }>>();
+
+function generateEventId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'evt-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9);
+}
+
+function sortEventsChronologically(events: CheckinEvent[]): CheckinEvent[] {
+  return [...events].sort((a, b) => {
+    const timeA = Date.parse(a.client_ts);
+    const timeB = Date.parse(b.client_ts);
+    const safeA = Number.isNaN(timeA) ? 0 : timeA;
+    const safeB = Number.isNaN(timeB) ? 0 : timeB;
+    return safeA - safeB;
+  });
+}
 
 function getDeviceId(): string {
-  if (typeof window === 'undefined') return 'server';
+  if (typeof window === 'undefined' || typeof localStorage === 'undefined') return 'server';
   let id = localStorage.getItem('ironarc_device_id');
   if (!id) {
     id = 'dev-' + Math.random().toString(36).substring(2, 11) + '-' + Date.now();
@@ -40,8 +62,8 @@ function getDeviceId(): string {
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    if (typeof window === 'undefined') {
-      return reject(new Error('IndexedDB unavailable on server'));
+    if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
+      return reject(new Error('IndexedDB unavailable'));
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
 
@@ -59,6 +81,10 @@ function openDatabase(): Promise<IDBDatabase> {
   });
 }
 
+export function clearMemoryOutboxForTesting(): void {
+  memoryFallbackOutbox.clear();
+}
+
 export async function addEventToOutbox(
   userId: string,
   enrollmentId: string,
@@ -66,8 +92,14 @@ export async function addEventToOutbox(
   localDate: string,
   action: 'set_done' | 'set_undone'
 ): Promise<CheckinEvent> {
+  if (!userId.trim() || !enrollmentId.trim() || !taskId.trim()) {
+    throw new Error('userId, enrollmentId, and taskId are required for outbox events');
+  }
+  // Validate YYYY-MM-DD format and calendar validity
+  getDayOfWeek(localDate);
+
   const event: CheckinEvent = {
-    event_id: crypto.randomUUID ? crypto.randomUUID() : 'evt-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9),
+    event_id: generateEventId(),
     user_id: userId,
     enrollment_id: enrollmentId,
     task_id: taskId,
@@ -80,66 +112,83 @@ export async function addEventToOutbox(
 
   try {
     const db = await openDatabase();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.put(event);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        store.put(event);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+      });
+    } finally {
+      db.close();
+    }
   } catch (err) {
-    console.warn('Failed to store event in IndexedDB outbox, keeping in memory fallback:', err);
+    memoryFallbackOutbox.set(event.event_id, event);
+    if (typeof window !== 'undefined') {
+      console.warn('Failed to store event in IndexedDB outbox, keeping in memory fallback:', err);
+    }
   }
 
   return event;
 }
 
 export async function getOutboxEvents(userId: string): Promise<CheckinEvent[]> {
+  if (!userId.trim()) return [];
+  const memoryEvents = Array.from(memoryFallbackOutbox.values()).filter((e) => e.user_id === userId);
+
   try {
     const db = await openDatabase();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
-      const index = store.index('user_id');
-      const req = index.getAll(IDBKeyRange.only(userId));
+    try {
+      const dbEvents = await new Promise<CheckinEvent[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const index = store.index('user_id');
+        const req = index.getAll(IDBKeyRange.only(userId));
 
-      req.onsuccess = () => {
-        const events: CheckinEvent[] = req.result || [];
-        // Sort chronologically by client_ts
-        events.sort((a, b) => new Date(a.client_ts).getTime() - new Date(b.client_ts).getTime());
-        resolve(events);
-      };
-      req.onerror = () => reject(req.error);
-    });
-  } catch (err) {
-    return [];
+        req.onsuccess = () => resolve((req.result as CheckinEvent[]) || []);
+        req.onerror = () => reject(req.error);
+      });
+      return sortEventsChronologically([...dbEvents, ...memoryEvents]);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return sortEventsChronologically(memoryEvents);
   }
 }
 
 export async function removeEventsFromOutbox(eventIds: string[]): Promise<void> {
   if (!eventIds.length) return;
+  for (const id of eventIds) {
+    memoryFallbackOutbox.delete(id);
+  }
+
   try {
     const db = await openDatabase();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      let count = 0;
-      eventIds.forEach((id) => {
-        const req = store.delete(id);
-        req.onsuccess = () => {
-          count++;
-          if (count === eventIds.length) resolve();
-        };
-        req.onerror = () => reject(req.error);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        eventIds.forEach((id) => {
+          store.delete(id);
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
       });
-      tx.oncomplete = () => resolve();
-    });
+    } finally {
+      db.close();
+    }
   } catch (err) {
-    console.warn('Error removing events from outbox:', err);
+    if (typeof window !== 'undefined') {
+      console.warn('Error removing events from outbox:', err);
+    }
   }
 }
 
-export async function flushOutbox(
+async function flushOutboxInternal(
   userId: string,
   sendBatchRpc: (events: CheckinEvent[]) => Promise<SyncBatchResult>,
   onNotifyRejection?: (msg: string) => void
@@ -148,7 +197,8 @@ export async function flushOutbox(
   if (!events.length) return { pendingCount: 0, syncedCount: 0 };
 
   // Limit batch size to 50
-  const batch = events.slice(0, 50);
+  const batch = events.slice(0, MAX_BATCH_SIZE);
+  const batchIds = new Set(batch.map((e) => e.event_id));
 
   try {
     const res = await sendBatchRpc(batch);
@@ -156,6 +206,7 @@ export async function flushOutbox(
 
     if (res?.event_results) {
       res.event_results.forEach((item) => {
+        if (!batchIds.has(item.event_id)) return;
         if (item.result === 'applied' || item.result === 'duplicate' || item.result === 'stale') {
           toRemove.push(item.event_id);
         } else if (item.result === 'rejected') {
@@ -171,12 +222,32 @@ export async function flushOutbox(
       });
     }
 
-    await removeEventsFromOutbox(toRemove);
+    const uniqueToRemove = Array.from(new Set(toRemove));
+    await removeEventsFromOutbox(uniqueToRemove);
 
-    const remaining = events.length - toRemove.length;
-    return { pendingCount: remaining, syncedCount: toRemove.length };
+    const remaining = events.length - uniqueToRemove.length;
+    return { pendingCount: remaining, syncedCount: uniqueToRemove.length };
   } catch (err) {
     console.warn('Network sync failed, keeping events in outbox for retry:', err);
     return { pendingCount: events.length, syncedCount: 0 };
   }
+}
+
+export async function flushOutbox(
+  userId: string,
+  sendBatchRpc: (events: CheckinEvent[]) => Promise<SyncBatchResult>,
+  onNotifyRejection?: (msg: string) => void
+): Promise<{ pendingCount: number; syncedCount: number }> {
+  if (!userId.trim()) return { pendingCount: 0, syncedCount: 0 };
+
+  const existingFlush = inFlightFlushes.get(userId);
+  if (existingFlush) {
+    return existingFlush;
+  }
+
+  const flushPromise = flushOutboxInternal(userId, sendBatchRpc, onNotifyRejection).finally(() => {
+    inFlightFlushes.delete(userId);
+  });
+  inFlightFlushes.set(userId, flushPromise);
+  return flushPromise;
 }

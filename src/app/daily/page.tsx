@@ -57,15 +57,24 @@ export default function DailyPlanPage() {
   const [restDayActive, setRestDayActive] = useState(false);
 
   useEffect(() => {
-    // Read user profile
+    // Read user profile synchronously into local variable so initial tasks & timezone match saved settings
+    let activeProfile = {
+      display_name: 'Warrior',
+      goal: 'discipline',
+      wake_target: '05:00',
+      sleep_target: '22:00',
+      diet_pref: 'veg',
+      timezone: 'Asia/Kolkata',
+    };
     const savedProf = localStorage.getItem('ironarc_profile');
     if (savedProf) {
       try {
-        setProfile(JSON.parse(savedProf));
+        activeProfile = { ...activeProfile, ...JSON.parse(savedProf) };
+        setProfile(activeProfile);
       } catch (e) {}
     }
 
-    const tz = profile?.timezone || 'Asia/Kolkata';
+    const tz = activeProfile.timezone || 'Asia/Kolkata';
     const localDate = getLocalDate(tz);
     setTodayDate(localDate);
 
@@ -74,13 +83,13 @@ export default function DailyPlanPage() {
 
     // Initialize default daily tasks
     const initialTasks: DailyTask[] = [
-      { id: 'task-1', key: 'wake_target', title_en: `Wake up at ${profile.wake_target || '05:00'} AM`, title_hi: 'सुबह ५ बजे उठें', category: 'wake', xp: 15, is_required: true, is_done: true },
+      { id: 'task-1', key: 'wake_target', title_en: `Wake up at ${activeProfile.wake_target || '05:00'} AM`, title_hi: 'सुबह ५ बजे उठें', category: 'wake', xp: 15, is_required: true, is_done: true },
       { id: 'task-2', key: 'workout', title_en: '45 Min Physical Workout', title_hi: '४५ मिनट वर्कआउट', category: 'workout', xp: 25, is_required: true, is_done: true },
       { id: 'task-3', key: 'meal', title_en: 'Healthy Whole Food Meal', title_hi: 'पौष्टिक भारतीय भोजन', category: 'meal', xp: 15, is_required: true, is_done: false },
       { id: 'task-4', key: 'water', title_en: '3 Liters Water Hydration', title_hi: '३ लीटर पानी', category: 'water', xp: 10, is_required: true, is_done: true },
       { id: 'task-5', key: 'deep_work', title_en: '2 Hours Deep Work / Study Block', title_hi: '२ घंटे डीप वर्क', category: 'deep_work', xp: 25, is_required: true, is_done: false },
       { id: 'task-6', key: 'phone_free', title_en: '1 Hour Phone-Free Before Bed', title_hi: 'सोने से पहले फ़ोन मुक्त समय', category: 'phone_free', xp: 10, is_required: true, is_done: false },
-      { id: 'task-7', key: 'sleep_target', title_en: `Sleep Target at ${profile.sleep_target || '22:00'}`, title_hi: 'समय पर सोएं', category: 'sleep', xp: 15, is_required: true, is_done: false },
+      { id: 'task-7', key: 'sleep_target', title_en: `Sleep Target at ${activeProfile.sleep_target || '22:00'}`, title_hi: 'समय पर सोएं', category: 'sleep', xp: 15, is_required: true, is_done: false },
     ];
 
     // Load saved daily completion state from localStorage if available
@@ -159,11 +168,12 @@ export default function DailyPlanPage() {
     try {
       const demoUserId = profile.id || 'demo-user-1';
       const demoEnrollmentId = 'demo-enrollment-1';
+      const effectiveDate = todayDate || getLocalDate(profile.timezone || 'Asia/Kolkata');
       await addEventToOutbox(
         demoUserId,
         demoEnrollmentId,
         taskId,
-        todayDate,
+        effectiveDate,
         targetTask?.is_done ? 'set_done' : 'set_undone'
       );
 
@@ -251,7 +261,7 @@ export default function DailyPlanPage() {
               <h1 className="font-heading text-3xl sm:text-4xl uppercase tracking-wider text-white mt-1">
                 TODAY’S <span className="text-[#FF6A1A]">EXECUTION</span>
               </h1>
-              <p className="text-xs text-[#A0A0AB] mt-1 font-mono">{todayDate} • Asia/Kolkata</p>
+              <p className="text-xs text-[#A0A0AB] mt-1 font-mono">{todayDate} • {profile.timezone || 'Asia/Kolkata'}</p>
             </div>
 
             {/* Progress Ring / Percentage */}
